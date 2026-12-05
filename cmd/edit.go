@@ -15,6 +15,12 @@ var (
 	editContent       string
 	editContentFile   string
 	editCategory      string
+	editPin           string
+	editPinStdin      bool
+	editPinFile       string
+	editPrivate       bool
+	editNoPrivate     bool
+	editNewPin        string
 )
 
 var editCmd = &wcli.Command{
@@ -49,9 +55,26 @@ var editCmd = &wcli.Command{
 		if err != nil || !ok {
 			return err
 		}
+		if editPrivate && editNoPrivate {
+			return fmt.Errorf("--private와 --no-private는 동시에 사용할 수 없습니다")
+		}
+
 		note, err := client.GetBoard(id)
 		if err != nil {
 			return fmt.Errorf("노트를 불러오지 못했습니다: %w", err)
+		}
+
+		var currentPin string
+		if note.IsLocked {
+			unlocked, unlockedPin, unlockErr := unlockNoteWithPin(client, id, editPin, editPinStdin, editPinFile, os.Stdin)
+			if unlockErr != nil {
+				return handlePromptError(unlockErr, "수정이 취소되었습니다.")
+			}
+			if unlocked == nil {
+				return nil
+			}
+			note = unlocked
+			currentPin = unlockedPin
 		}
 
 		// 플래그로 지정된 내용 해석 (미지정 시 편집기 폴백)
@@ -126,6 +149,42 @@ var editCmd = &wcli.Command{
 			Category: &category,
 			Images:   &imageUrls,
 		}
+		if currentPin != "" {
+			update.CurrentPin = &currentPin
+		}
+		if editNoPrivate && note.IsPrivate {
+			f := false
+			update.IsPrivate = &f
+		} else if editPrivate && !note.IsPrivate {
+			newPin, pinProvided, pinErr := resolvePinFlag(editPin, editPinStdin, editPinFile, os.Stdin)
+			if pinErr != nil {
+				return pinErr
+			}
+			if !pinProvided && editNewPin != "" {
+				if err := validatePin(editNewPin); err != nil {
+					return err
+				}
+				newPin = editNewPin
+				pinProvided = true
+			}
+			if !pinProvided {
+				newPin, pinErr = promptPinWithConfirm()
+				if pinErr != nil {
+					return handlePromptError(pinErr, "수정이 취소되었습니다.")
+				}
+			}
+			t := true
+			update.IsPrivate = &t
+			update.Pin = &newPin
+		} else if editNewPin != "" {
+			if !note.IsPrivate {
+				return fmt.Errorf("일반 노트에는 --new-pin을 지정할 수 없습니다 (--private와 함께 사용하세요)")
+			}
+			if err := validatePin(editNewPin); err != nil {
+				return err
+			}
+			update.Pin = &editNewPin
+		}
 
 		updatedBoard, err := client.UpdateBoard(id, update)
 		if err != nil {
@@ -143,5 +202,11 @@ func init() {
 	editCmd.Flags().StringVar(&editContentFile, "content-file", "", "", "수정할 내용을 읽을 파일 경로 (--content와 동시 지정 불가)")
 	editCmd.Flags().StringVar(&editCategory, "category", "", "", "수정할 노트 카테고리 (미지정 시 기존 값 유지)")
 	editCmd.Flags().StringSliceVar(&editAttachedFiles, "file", "f", []string{}, "추가로 첨부할 파일 경로 (여러 개 지정 가능)")
+	editCmd.Flags().StringVar(&editPin, "pin", "", "", "Private 노트 잠금 해제(또는 --private 전환)용 4자리 PIN")
+	editCmd.Flags().BoolVar(&editPinStdin, "pin-stdin", "", false, "표준 입력에서 4자리 PIN 읽기")
+	editCmd.Flags().StringVar(&editPinFile, "pin-file", "", "", "파일에서 4자리 PIN 읽기")
+	editCmd.Flags().BoolVar(&editPrivate, "private", "", false, "Private 노트로 전환")
+	editCmd.Flags().BoolVar(&editNoPrivate, "no-private", "", false, "Private 보호 해제")
+	editCmd.Flags().StringVar(&editNewPin, "new-pin", "", "", "Private 노트의 새 4자리 PIN")
 	rootCmd.AddCommand(editCmd)
 }

@@ -15,6 +15,10 @@ var (
 	addContent       string
 	addContentFile   string
 	addCategory      string
+	addPrivate       bool
+	addPin           string
+	addPinStdin      bool
+	addPinFile       string
 )
 
 var addCmd = &wcli.Command{
@@ -69,6 +73,31 @@ var addCmd = &wcli.Command{
 			return handlePromptError(err, "작성이 취소되었습니다.")
 		}
 
+		pin, pinProvided, err := resolvePinFlag(addPin, addPinStdin, addPinFile, os.Stdin)
+		if err != nil {
+			return err
+		}
+		if pinProvided {
+			addPrivate = true
+		} else if !addPrivate && promptAllowed() {
+			priv, confirmErr := askConfirm(
+				"이 노트를 4자리 숫자 비밀번호(Private)로 보호하시겠습니까?",
+				"예 (Private)",
+				"아니오 (일반)",
+				"",
+			)
+			if confirmErr != nil {
+				return handlePromptError(confirmErr, "작성이 취소되었습니다.")
+			}
+			addPrivate = priv
+		}
+		if addPrivate && !pinProvided {
+			pin, err = promptPinWithConfirm()
+			if err != nil {
+				return handlePromptError(err, "작성이 취소되었습니다.")
+			}
+		}
+
 		if !contentFlagsChanged(addContent, addContentFile) {
 			if !promptAllowed() {
 				return interactionRequired("내용을 지정하세요: --content/-c (stdin은 -c -), --content-file")
@@ -90,10 +119,12 @@ var addCmd = &wcli.Command{
 		}
 
 		board := api.BoardCreate{
-			Title:    addTitle,
-			Content:  content,
-			Category: category,
-			Images:   imageUrls,
+			Title:     addTitle,
+			Content:   content,
+			Category:  category,
+			Images:    imageUrls,
+			IsPrivate: addPrivate,
+			Pin:       pin,
 		}
 
 		createdBoard, err := client.CreateBoard(board)
@@ -112,5 +143,9 @@ func init() {
 	addCmd.Flags().StringVar(&addContentFile, "content-file", "", "", "노트 내용을 읽을 파일 경로 (--content와 동시 지정 불가)")
 	addCmd.Flags().StringVar(&addCategory, "category", "", "", fmt.Sprintf("노트 카테고리 (미지정 시 %s)", defaultNoteCategory))
 	addCmd.Flags().StringSliceVar(&addAttachedFiles, "file", "f", []string{}, "첨부할 파일 경로 (여러 개 지정 가능)")
+	addCmd.Flags().BoolVar(&addPrivate, "private", "", false, "4자리 숫자 비밀번호로 보호되는 Private 노트로 생성")
+	addCmd.Flags().StringVar(&addPin, "pin", "", "", "Private 노트 4자리 숫자 비밀번호 (지정 시 자동 Private)")
+	addCmd.Flags().BoolVar(&addPinStdin, "pin-stdin", "", false, "표준 입력에서 4자리 PIN 읽기")
+	addCmd.Flags().StringVar(&addPinFile, "pin-file", "", "", "파일에서 4자리 PIN 읽기")
 	rootCmd.AddCommand(addCmd)
 }

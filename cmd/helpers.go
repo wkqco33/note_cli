@@ -336,8 +336,12 @@ func buildBoardTable(notes []api.BoardRead) string {
 	b.WriteString("\n")
 
 	for _, note := range notes {
+		displayTitle := note.Title
+		if note.IsPrivate {
+			displayTitle = "[Private] " + displayTitle
+		}
 		row := padRight(fmt.Sprintf("%d", note.ID), colID) + sep +
-			padRight(truncateText(note.Title, 40), colTitle) + sep +
+			padRight(truncateText(displayTitle, 40), colTitle) + sep +
 			padRight(note.Category, colCat) + sep +
 			formatTimestamp(note.UpdatedAt, colDate)
 		b.WriteString(row)
@@ -428,7 +432,11 @@ func fileExtension(file api.FileRead) string {
 func boardOptions(boards []api.BoardRead) []huh.Option[int] {
 	options := make([]huh.Option[int], 0, len(boards))
 	for _, board := range boards {
-		label := fmt.Sprintf("[%d] %s", board.ID, truncateText(board.Title, 40))
+		title := board.Title
+		if board.IsPrivate {
+			title = "[Private] " + title
+		}
+		label := fmt.Sprintf("[%d] %s", board.ID, truncateText(title, 40))
 		options = append(options, huh.NewOption(label, board.ID))
 	}
 

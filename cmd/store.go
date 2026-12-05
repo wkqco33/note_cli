@@ -13,8 +13,10 @@ type NoteStore interface {
 	GetBoards() ([]api.BoardRead, error)
 	CreateBoard(board api.BoardCreate) (*api.BoardRead, error)
 	GetBoard(id int) (*api.BoardRead, error)
+	UnlockBoard(id int, pin string) (*api.BoardRead, error)
 	UpdateBoard(id int, update api.BoardUpdate) (*api.BoardRead, error)
 	DeleteBoard(id int) error
+	DeleteBoardWithPin(id int, pin string) error
 
 	GetFiles() ([]api.FileRead, error)
 	UploadFile(filePath string) (*api.FileRead, error)

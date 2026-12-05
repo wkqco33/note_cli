@@ -2,12 +2,18 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/charmbracelet/huh"
 	"github.com/wkqco33/wcli"
 )
 
-var deleteFile bool
+var (
+	deleteFile     bool
+	deletePin      string
+	deletePinStdin bool
+	deletePinFile  string
+)
 
 var deleteCmd = &wcli.Command{
 	Use:   "delete [id]",
@@ -91,7 +97,18 @@ ID를 지정하면 해당 항목을, 생략하면 대화형 목록에서 선택�
 		}
 
 		if target == "note" {
-			if err := client.DeleteBoard(id); err != nil {
+			note, getErr := client.GetBoard(id)
+			if getErr != nil {
+				return fmt.Errorf("노트를 조회하지 못했습니다: %w", getErr)
+			}
+			var pin string
+			if note.IsLocked {
+				pin, err = resolveOrPromptPin(deletePin, deletePinStdin, deletePinFile, os.Stdin, "삭제할 Private 노트의 비밀번호 4자리를 입력하세요")
+				if err != nil {
+					return handlePromptError(err, "삭제가 취소되었습니다.")
+				}
+			}
+			if err := client.DeleteBoardWithPin(id, pin); err != nil {
 				return fmt.Errorf("노트를 삭제하지 못했습니다: %w", err)
 			}
 			fmt.Printf("노트를 삭제했습니다. ID: %d\n", id)
@@ -107,5 +124,8 @@ ID를 지정하면 해당 항목을, 생략하면 대화형 목록에서 선택�
 
 func init() {
 	deleteCmd.Flags().BoolVar(&deleteFile, "file", "f", false, "파일 삭제 모드")
+	deleteCmd.Flags().StringVar(&deletePin, "pin", "", "", "Private 노트 삭제용 4자리 PIN")
+	deleteCmd.Flags().BoolVar(&deletePinStdin, "pin-stdin", "", false, "표준 입력에서 4자리 PIN 읽기")
+	deleteCmd.Flags().StringVar(&deletePinFile, "pin-file", "", "", "파일에서 4자리 PIN 읽기")
 	rootCmd.AddCommand(deleteCmd)
 }

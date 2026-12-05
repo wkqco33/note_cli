@@ -68,6 +68,9 @@ var aiImproveCmd = &wcli.Command{
 		if err != nil {
 			return fmt.Errorf("노트를 불러오지 못했습니다: %w", err)
 		}
+		if note.IsLocked {
+			return fmt.Errorf("비밀번호로 보호된 private 노트는 AI 기능에 사용할 수 없습니다")
+		}
 		cfg, err := loadConfig()
 		if err != nil {
 			return err
@@ -116,6 +119,9 @@ var aiTodosCmd = &wcli.Command{
 		note, err := store.GetBoard(id)
 		if err != nil {
 			return fmt.Errorf("노트를 불러오지 못했습니다: %w", err)
+		}
+		if note.IsLocked {
+			return fmt.Errorf("비밀번호로 보호된 private 노트는 AI 기능에 사용할 수 없습니다")
 		}
 		cfg, err := loadConfig()
 		if err != nil {
@@ -262,6 +268,19 @@ var aiIndexCmd = &wcli.Command{
 			}
 			notes = filterNotesByID(notes, id)
 		}
+		unlockedNotes := make([]api.BoardRead, 0, len(notes))
+		skippedLocked := 0
+		for _, n := range notes {
+			if n.IsLocked {
+				skippedLocked++
+				continue
+			}
+			unlockedNotes = append(unlockedNotes, n)
+		}
+		if skippedLocked > 0 {
+			statusf("private 노트 %d개는 임베딩 인덱싱에서 제외되었습니다.", skippedLocked)
+		}
+		notes = unlockedNotes
 		var indexed int
 		err = utils.WithSpinner("임베딩 인덱싱 중...", func() error {
 			var innerErr error

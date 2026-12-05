@@ -16,9 +16,12 @@ import (
 )
 
 var (
-	noImage    bool
-	viewFormat string
-	viewJSON   bool
+	noImage      bool
+	viewFormat   string
+	viewJSON     bool
+	viewPin      string
+	viewPinStdin bool
+	viewPinFile  string
 )
 
 var imageExts = map[string]bool{
@@ -63,6 +66,16 @@ var viewCmd = &wcli.Command{
 		})
 		if err != nil {
 			return fmt.Errorf("노트를 불러오지 못했습니다: %w", err)
+		}
+		if note.IsLocked {
+			unlocked, _, unlockErr := unlockNoteWithPin(client, id, viewPin, viewPinStdin, viewPinFile, os.Stdin)
+			if unlockErr != nil {
+				return handlePromptError(unlockErr, "잠금 해제가 취소되었습니다.")
+			}
+			if unlocked == nil {
+				return nil
+			}
+			note = unlocked
 		}
 
 		// 구조화 출력 형식이면 렌더링/이미지 처리 없이 노트 데이터만 출력
@@ -166,4 +179,7 @@ func init() {
 	viewCmd.Flags().BoolVar(&noImage, "no-image", "", false, "이미지 파일을 터미널에 렌더링하지 않음")
 	viewCmd.Flags().StringVar(&viewFormat, "format", "", "", "출력 형식 지정 (text, json, yaml)")
 	viewCmd.Flags().BoolVar(&viewJSON, "json", "", false, "JSON 형식으로 출력 (--format json과 동일)")
+	viewCmd.Flags().StringVar(&viewPin, "pin", "", "", "Private 노트 잠금 해제용 4자리 PIN")
+	viewCmd.Flags().BoolVar(&viewPinStdin, "pin-stdin", "", false, "표준 입력에서 4자리 PIN 읽기")
+	viewCmd.Flags().StringVar(&viewPinFile, "pin-file", "", "", "파일에서 4자리 PIN 읽기")
 }

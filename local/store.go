@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS notes (
     content TEXT NOT NULL,
     category TEXT NOT NULL,
     images TEXT NOT NULL DEFAULT '[]',
+    is_private INTEGER NOT NULL DEFAULT 0,
+    pin_hash TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -86,6 +88,42 @@ func (s *Store) initialize() error {
 			return fmt.Errorf("로컬 데이터베이스를 초기화하지 못했습니다: %w", err)
 		}
 	}
+	return s.migrateSchema()
+}
+
+func (s *Store) migrateSchema() error {
+	rows, err := s.db.Query("PRAGMA table_info(notes)")
+	if err != nil {
+		return fmt.Errorf("로컬 스키마 정보를 조회하지 못했습니다: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return fmt.Errorf("로컬 스키마 컬럼을 읽지 못했습니다: %w", err)
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("로컬 스키마 정보를 읽지 못했습니다: %w", err)
+	}
+
+	if !cols["is_private"] {
+		if _, err := s.db.Exec("ALTER TABLE notes ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("is_private 컬럼을 추가하지 못했습니다: %w", err)
+		}
+	}
+	if !cols["pin_hash"] {
+		if _, err := s.db.Exec("ALTER TABLE notes ADD COLUMN pin_hash TEXT"); err != nil {
+			return fmt.Errorf("pin_hash 컬럼을 추가하지 못했습니다: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -100,7 +138,7 @@ func (s *Store) Close() error {
 // GetBoards 현재 저장된 모든 노트를 수정 시간 역순으로 반환한다.
 func (s *Store) GetBoards() ([]api.BoardRead, error) {
 	rows, err := s.db.Query(`
-		SELECT id, title, content, category, images, created_at, updated_at
+		SELECT id, title, content, category, images, is_private, pin_hash, created_at, updated_at
 		FROM notes ORDER BY updated_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("로컬 노트 목록을 조회하지 못했습니다: %w", err)
@@ -109,11 +147,11 @@ func (s *Store) GetBoards() ([]api.BoardRead, error) {
 
 	boards := make([]api.BoardRead, 0)
 	for rows.Next() {
-		board, err := scanBoard(rows)
+		raw, err := scanBoard(rows)
 		if err != nil {
 			return nil, err
 		}
-		boards = append(boards, board)
+		boards = append(boards, maskBoardIfPrivate(raw.BoardRead))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("로컬 노트 목록을 읽지 못했습니다: %w", err)
@@ -123,14 +161,28 @@ func (s *Store) GetBoards() ([]api.BoardRead, error) {
 
 // CreateBoard 새 노트를 저장한다.
 func (s *Store) CreateBoard(board api.BoardCreate) (*api.BoardRead, error) {
+	var pinHash sql.NullString
+	isPrivateInt := 0
+	if board.IsPrivate {
+		hashed, err := hashPin(board.Pin)
+		if err != nil {
+			return nil, err
+		}
+		pinHash = sql.NullString{String: hashed, Valid: true}
+		isPrivateInt = 1
+	} else if board.Pin != "" {
+		return nil, fmt.Errorf("일반 노트에는 비밀번호를 설정할 수 없습니다")
+	}
+
 	images, err := json.Marshal(board.Images)
 	if err != nil {
 		return nil, fmt.Errorf("첨부파일 목록을 직렬화하지 못했습니다: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := s.db.Exec(`
-		INSERT INTO notes (title, content, category, images, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, board.Title, board.Content, board.Category, string(images), now, now)
+		INSERT INTO notes (title, content, category, images, is_private, pin_hash, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		board.Title, board.Content, board.Category, string(images), isPrivateInt, pinHash, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("로컬 노트를 생성하지 못했습니다: %w", err)
 	}
@@ -138,22 +190,51 @@ func (s *Store) CreateBoard(board api.BoardCreate) (*api.BoardRead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("생성된 노트 ID를 가져오지 못했습니다: %w", err)
 	}
-	return s.GetBoard(int(id))
+	raw, err := s.getBoardRaw(int(id))
+	if err != nil {
+		return nil, err
+	}
+	unlocked := raw.BoardRead
+	unlocked.IsLocked = false
+	return &unlocked, nil
 }
 
-// GetBoard ID로 노트를 조회한다.
+// GetBoard ID로 노트를 조회한다. 비공개 노트는 잠긴 상태로 반환한다.
 func (s *Store) GetBoard(id int) (*api.BoardRead, error) {
+	raw, err := s.getBoardRaw(id)
+	if err != nil {
+		return nil, err
+	}
+	masked := maskBoardIfPrivate(raw.BoardRead)
+	return &masked, nil
+}
+
+// UnlockBoard PIN을 검증하고 잠금 해제된 노트를 반환한다.
+func (s *Store) UnlockBoard(id int, pin string) (*api.BoardRead, error) {
+	raw, err := s.getBoardRaw(id)
+	if err != nil {
+		return nil, err
+	}
+	if raw.IsPrivate && !verifyPin(pin, raw.pinHash) {
+		return nil, fmt.Errorf("비밀번호가 일치하지 않습니다")
+	}
+	unlocked := raw.BoardRead
+	unlocked.IsLocked = false
+	return &unlocked, nil
+}
+
+func (s *Store) getBoardRaw(id int) (*rawBoard, error) {
 	row := s.db.QueryRow(`
-		SELECT id, title, content, category, images, created_at, updated_at
+		SELECT id, title, content, category, images, is_private, pin_hash, created_at, updated_at
 		FROM notes WHERE id = ?`, id)
-	board, err := scanBoard(row)
+	raw, err := scanBoard(row)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("노트를 찾을 수 없습니다: %d", id)
 		}
 		return nil, err
 	}
-	return &board, nil
+	return &raw, nil
 }
 
 // SaveEmbedding 노트의 최신 임베딩을 저장한다.
@@ -198,10 +279,43 @@ func (s *Store) GetEmbeddings() ([]embedding.Record, error) {
 
 // UpdateBoard 지정된 필드만 노트를 수정한다.
 func (s *Store) UpdateBoard(id int, update api.BoardUpdate) (*api.BoardRead, error) {
-	current, err := s.GetBoard(id)
+	raw, err := s.getBoardRaw(id)
 	if err != nil {
 		return nil, err
 	}
+	current := raw.BoardRead
+	pinHash := raw.pinHash
+
+	if current.IsPrivate {
+		if update.CurrentPin == nil || !verifyPin(*update.CurrentPin, pinHash) {
+			return nil, fmt.Errorf("비밀번호가 일치하지 않습니다")
+		}
+		if update.IsPrivate != nil && !*update.IsPrivate {
+			current.IsPrivate = false
+			pinHash = ""
+		} else if update.Pin != nil {
+			hashed, err := hashPin(*update.Pin)
+			if err != nil {
+				return nil, err
+			}
+			pinHash = hashed
+		}
+	} else {
+		if update.IsPrivate != nil && *update.IsPrivate {
+			if update.Pin == nil || *update.Pin == "" {
+				return nil, fmt.Errorf("비공개 노트로 전환하려면 4자리 숫자 비밀번호가 필요합니다")
+			}
+			hashed, err := hashPin(*update.Pin)
+			if err != nil {
+				return nil, err
+			}
+			current.IsPrivate = true
+			pinHash = hashed
+		} else if update.Pin != nil {
+			return nil, fmt.Errorf("일반 노트에는 비밀번호를 설정할 수 없습니다")
+		}
+	}
+
 	if update.Title != nil {
 		current.Title = *update.Title
 	}
@@ -218,21 +332,46 @@ func (s *Store) UpdateBoard(id int, update api.BoardUpdate) (*api.BoardRead, err
 	if err != nil {
 		return nil, fmt.Errorf("첨부파일 목록을 직렬화하지 못했습니다: %w", err)
 	}
+	isPrivateInt := 0
+	var pinHashVal sql.NullString
+	if current.IsPrivate {
+		isPrivateInt = 1
+		pinHashVal = sql.NullString{String: pinHash, Valid: true}
+	}
 	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := s.db.Exec(`
-		UPDATE notes SET title = ?, content = ?, category = ?, images = ?, updated_at = ?
-		WHERE id = ?`, current.Title, current.Content, current.Category, string(images), updatedAt, id)
+		UPDATE notes SET title = ?, content = ?, category = ?, images = ?, is_private = ?, pin_hash = ?, updated_at = ?
+		WHERE id = ?`, current.Title, current.Content, current.Category, string(images), isPrivateInt, pinHashVal, updatedAt, id)
 	if err != nil {
 		return nil, fmt.Errorf("로컬 노트를 수정하지 못했습니다: %w", err)
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, fmt.Errorf("노트를 찾을 수 없습니다: %d", id)
 	}
-	return s.GetBoard(id)
+	updatedRaw, err := s.getBoardRaw(id)
+	if err != nil {
+		return nil, err
+	}
+	unlocked := updatedRaw.BoardRead
+	unlocked.IsLocked = false
+	return &unlocked, nil
 }
 
 // DeleteBoard ID로 노트를 삭제한다.
 func (s *Store) DeleteBoard(id int) error {
+	return s.DeleteBoardWithPin(id, "")
+}
+
+// DeleteBoardWithPin PIN 검증 후 노트를 삭제한다.
+func (s *Store) DeleteBoardWithPin(id int, pin string) error {
+	raw, err := s.getBoardRaw(id)
+	if err != nil {
+		return err
+	}
+	if raw.IsPrivate && !verifyPin(pin, raw.pinHash) {
+		return fmt.Errorf("비밀번호가 일치하지 않습니다")
+	}
+
 	result, err := s.db.Exec("DELETE FROM notes WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("로컬 노트를 삭제하지 못했습니다: %w", err)
@@ -464,15 +603,35 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanBoard(row rowScanner) (api.BoardRead, error) {
-	var board api.BoardRead
+type rawBoard struct {
+	api.BoardRead
+	pinHash string
+}
+
+func maskBoardIfPrivate(b api.BoardRead) api.BoardRead {
+	if b.IsPrivate {
+		b.Content = ""
+		b.Images = []string{}
+		b.IsLocked = true
+	}
+	return b
+}
+
+func scanBoard(row rowScanner) (rawBoard, error) {
+	var raw rawBoard
 	var images string
-	if err := row.Scan(&board.ID, &board.Title, &board.Content, &board.Category,
-		&images, &board.CreatedAt, &board.UpdatedAt); err != nil {
-		return api.BoardRead{}, fmt.Errorf("로컬 노트를 읽지 못했습니다: %w", err)
+	var isPrivateInt int
+	var pinHash sql.NullString
+	if err := row.Scan(&raw.ID, &raw.Title, &raw.Content, &raw.Category,
+		&images, &isPrivateInt, &pinHash, &raw.CreatedAt, &raw.UpdatedAt); err != nil {
+		return rawBoard{}, fmt.Errorf("로컬 노트를 읽지 못했습니다: %w", err)
 	}
-	if err := json.Unmarshal([]byte(images), &board.Images); err != nil {
-		return api.BoardRead{}, fmt.Errorf("첨부파일 목록을 역직렬화하지 못했습니다: %w", err)
+	raw.IsPrivate = isPrivateInt != 0
+	if pinHash.Valid {
+		raw.pinHash = pinHash.String
 	}
-	return board, nil
+	if err := json.Unmarshal([]byte(images), &raw.Images); err != nil {
+		return rawBoard{}, fmt.Errorf("첨부파일 목록을 역직렬화하지 못했습니다: %w", err)
+	}
+	return raw, nil
 }

@@ -90,9 +90,17 @@ func (c *Client) get(endpoint string) ([]byte, error) {
 
 // deleteReq DELETE 요청 헬퍼
 func (c *Client) deleteReq(endpoint string) ([]byte, error) {
+	return c.deleteReqWithHeaders(endpoint, nil)
+}
+
+// deleteReqWithHeaders 추가 헤더를 포함한 DELETE 요청 헬퍼
+func (c *Client) deleteReqWithHeaders(endpoint string, headers map[string]string) ([]byte, error) {
 	req, err := http.NewRequest("DELETE", c.BaseURL+endpoint, nil)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	return c.doRequest(req, true)
 }

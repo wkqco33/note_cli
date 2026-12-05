@@ -16,18 +16,28 @@ type UserCreate struct {
 
 // BoardCreate 새 노트 생성 페이로드
 type BoardCreate struct {
-	Title    string   `json:"title"`
-	Content  string   `json:"content"`
-	Category string   `json:"category"`
-	Images   []string `json:"images,omitempty"`
+	Title     string   `json:"title"`
+	Content   string   `json:"content"`
+	Category  string   `json:"category"`
+	Images    []string `json:"images,omitempty"`
+	IsPrivate bool     `json:"is_private,omitempty"`
+	Pin       string   `json:"pin,omitempty"`
 }
 
 // BoardUpdate 기존 노트 수정 페이로드
 type BoardUpdate struct {
-	Title    *string   `json:"title,omitempty"`
-	Content  *string   `json:"content,omitempty"`
-	Category *string   `json:"category,omitempty"`
-	Images   *[]string `json:"images,omitempty"`
+	Title      *string   `json:"title,omitempty"`
+	Content    *string   `json:"content,omitempty"`
+	Category   *string   `json:"category,omitempty"`
+	Images     *[]string `json:"images,omitempty"`
+	IsPrivate  *bool     `json:"is_private,omitempty"`
+	Pin        *string   `json:"pin,omitempty"`
+	CurrentPin *string   `json:"current_pin,omitempty"`
+}
+
+// BoardUnlockRequest 비공개 노트 잠금 해제 페이로드
+type BoardUnlockRequest struct {
+	Pin string `json:"pin"`
 }
 
 // BoardRead API 응답을 통해 반환된 노트 정보
@@ -37,6 +47,8 @@ type BoardRead struct {
 	Content   string   `json:"content"`
 	Category  string   `json:"category"`
 	Images    []string `json:"images"`
+	IsPrivate bool     `json:"is_private"`
+	IsLocked  bool     `json:"is_locked"`
 	OwnerID   int      `json:"owner_id"`
 	CreatedAt string   `json:"created_at"`
 	UpdatedAt string   `json:"updated_at"`

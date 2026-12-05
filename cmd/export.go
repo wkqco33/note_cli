@@ -41,6 +41,15 @@ var exportCmd = &wcli.Command{
 			return fmt.Errorf("노트 데이터를 조회하지 못했습니다: %w", err)
 		}
 		statusf("노트 데이터 조회 성공 (%d개)", len(boards))
+		lockedCount := 0
+		for _, b := range boards {
+			if b.IsLocked {
+				lockedCount++
+			}
+		}
+		if lockedCount > 0 {
+			statusf("주의: private 노트 %d건은 잠긴 상태이므로 본문 없이 내보내집니다.", lockedCount)
+		}
 
 		// 2. 첨부파일 목록 조회
 		files, err := client.GetFiles()

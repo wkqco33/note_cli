@@ -48,9 +48,31 @@ func (c *Client) UpdateBoard(id int, update BoardUpdate) (*BoardRead, error) {
 	return &br, nil
 }
 
+// UnlockBoard 비공개 노트 잠금 해제 조회
+func (c *Client) UnlockBoard(id int, pin string) (*BoardRead, error) {
+	payload, err := json.Marshal(BoardUnlockRequest{Pin: pin})
+	if err != nil {
+		return nil, err
+	}
+	br, err := decodeJSON[BoardRead](c.post(fmt.Sprintf("/boards/%d/unlock", id), "application/json", bytes.NewReader(payload)))
+	if err != nil {
+		return nil, err
+	}
+	return &br, nil
+}
+
 // DeleteBoard ID로 노트 삭제
 func (c *Client) DeleteBoard(id int) error {
+	return c.DeleteBoardWithPin(id, "")
+}
+
+// DeleteBoardWithPin PIN 헤더를 포함해 노트를 삭제한다.
+func (c *Client) DeleteBoardWithPin(id int, pin string) error {
 	endpoint := fmt.Sprintf("/boards/%d", id)
-	_, err := c.deleteReq(endpoint)
+	var headers map[string]string
+	if pin != "" {
+		headers = map[string]string{"X-Board-Pin": pin}
+	}
+	_, err := c.deleteReqWithHeaders(endpoint, headers)
 	return err
 }
