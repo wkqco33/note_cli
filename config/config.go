@@ -132,7 +132,7 @@ func Load() (*Config, error) {
 func defaultLLMConfig() LLMConfig {
 	return LLMConfig{
 		Provider:       "ollama",
-		Model:          "llama3.2",
+		Model:          "deepseek-v4.1-flash:1214-cloud",
 		BaseURL:        "http://127.0.0.1:11434/v1",
 		EmbeddingModel: "nomic-embed-text",
 		TimeoutSeconds: 120,

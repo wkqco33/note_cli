@@ -274,7 +274,7 @@ LLM이 생성하는 제목, 요약, 할 일, 변경 사항과 주의 사항은 �
 
 ```bash
 ollama serve
-ollama pull llama3.2
+ollama pull deepseek-v4.1-flash:1214-cloud
 ncli ai status
 ```
 
@@ -448,7 +448,7 @@ username: "user@example.com"
 password: "enc:..."
 llm:
   provider: ollama
-  model: llama3.2
+  model: deepseek-v4.1-flash:1214-cloud
   base_url: "http://127.0.0.1:11434/v1"
   embedding_model: nomic-embed-text
   timeout_seconds: 120
@@ -462,7 +462,7 @@ llm:
 - **액세스 토큰**: 유효 기간 30분, 만료 시 자동 재발급
 - **리프레시 토큰**: 유효 기간 7일
 - **llm.provider**: LLM 제공자 (`ollama` 또는 `openai`, 기본값 `ollama`)
-- **llm.model**: 요약·개선·할 일 추출에 사용할 모델 (기본값 `llama3.2`)
+- **llm.model**: 요약·개선·할 일 추출에 사용할 모델 (기본값 `deepseek-v4.1-flash:1214-cloud`)
 - **llm.base_url**: OpenAI 호환 API 주소 (기본값 `http://127.0.0.1:11434/v1`)
 - **llm.embedding_model**: 자연어 검색용 임베딩 모델 (기본값 `nomic-embed-text`)
 - **llm.timeout_seconds**: LLM 요청 제한 시간 (기본값 120초)

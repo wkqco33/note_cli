@@ -14,7 +14,7 @@ port: 8880        # API 서버 포트 (기본값: 8880)
 # LLM 설정 (기본값은 로컬 Ollama)
 llm:
   provider: ollama # ollama 또는 openai
-  model: llama3.2
+  model: deepseek-v4.1-flash:1214-cloud
   base_url: "http://127.0.0.1:11434/v1"
   embedding_model: nomic-embed-text
   # OpenAI 사용 시에만 필요하며 config set llm.api_key로 설정하세요.
